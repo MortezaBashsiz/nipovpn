@@ -581,8 +581,6 @@ inline BoolStr validateConfigFile(const std::string &mode, const std::string &pa
         return result;
     }
 
-    const bool aesEnable = configYaml["general"]["aesEnable"].as<bool>(true);
-
     std::string agentToken;
     try {
         agentToken = configYaml["agent"]["token"].as<std::string>("");
@@ -682,13 +680,13 @@ inline BoolStr validateConfigFile(const std::string &mode, const std::string &pa
                 return result;
             }
         }
-    } else if (aesEnable) {
+    } else {
         if (legacyToken.empty()) {
             result.message = "the server needs a server.users list with at least one user\n";
             return result;
         }
         if (legacyToken.size() < MinTokenLength) {
-            result.message = "general.token must be at least 32 bytes when aesEnable is true\n";
+            result.message = "general.token must be at least 32 bytes\n";
             return result;
         }
     }

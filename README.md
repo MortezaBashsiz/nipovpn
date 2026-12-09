@@ -576,6 +576,7 @@ journalctl -u nipovpn-server.service -f
 | Server logs `Decryption Failed` / `Invalid Envelope` | `token`, `aesEnable` or NipoVPN versions differ between agent and server. With `server.users`: the agent's token is not an enabled user's token. |
 | `agent.token is required` | Set the agent's token in the `agent` block (it used to be `general.token`). |
 | `the server needs a server.users list with at least one user` | Add a `users` list under `server` in the server config. |
+| `general.token must be at least 32 bytes` | A server without `server.users` uses `general.token` as its only credential, with or without `aesEnable`; use a longer token, or better, add a `server.users` list. |
 | `users belongs under the server block` | Configs from before this change had `users`/`usage` at the top level; indent them under `server:`. |
 | `[WARNING] general.token is deprecated` | Move the token to `agent.token` (agent) or a `server.users` entry (server). |
 | `[WARNING] these settings moved out of general: ...` | Move the listed keys from `general` to the block the warning names (`agent` or `server`). |
