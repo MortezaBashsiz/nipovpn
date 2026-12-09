@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 env:
-  PACKAGE_VERSION: 3.1.0
+  PACKAGE_VERSION: 3.2.0
 
 jobs:
   build-windows:
@@ -32,17 +32,17 @@ jobs:
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
             git
             zip
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-boost
-            mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-yaml-cpp
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-boost
+            mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-yaml-cpp
 
       - name: Build nipovpn.exe
         run: |
@@ -62,7 +62,7 @@ jobs:
         run: |
           cd dist
 
-          for dll in $(ldd nipovpn.exe | grep 'mingw64' | awk '{print $3}'); do
+          for dll in $(ldd nipovpn.exe | grep -i 'ucrt64' | awk '{print $3}'); do
             cp "$dll" .
           done
 
