@@ -691,6 +691,46 @@ def _(env):
         env.upload_ok(agent)
 
 
+@test("poll reply survives a slow local client tunnel=off")
+def _(env):
+    # A local client that stops reading backpressures the agent's socket, so
+    # async_write of a poll reply cannot finish inline; the reply buffer must
+    # stay alive until the write completes (regression: use-after-free).
+    cfg = env.base(tunnel=False)
+    env.server(cfg)
+    agent = env.agent(cfg)
+    ctrl = socket.create_connection(("127.0.0.1", agent.port), timeout=30)
+    try:
+        ctrl.sendall(b"\x05\x01\x00")
+        check(env._recv_exact(ctrl, 2) == b"\x05\x00", "SOCKS5 greeting refused")
+        ctrl.sendall(b"\x05\x01\x00\x01" + socket.inet_aton("127.0.0.1")
+                     + struct.pack("!H", env.origin.port))
+        head = env._recv_exact(ctrl, 4)
+        check(head[1] == 0, f"CONNECT refused with SOCKS5 reply {head[1]}")
+        env._recv_exact(ctrl, {1: 4, 4: 16}[head[3]] + 2)
+        ctrl.sendall(b"GET /big HTTP/1.1\r\nHost: origin\r\nConnection: close\r\n\r\n")
+        time.sleep(3)  # not reading: the agent's send buffer fills up
+        body = b""
+        while b"\r\n\r\n" not in body:
+            chunk = ctrl.recv(65536)
+            check(chunk, "connection closed before the response headers arrived")
+            body += chunk
+        header_end = body.find(b"\r\n\r\n")
+        headers = body[:header_end].decode(errors="replace").lower()
+        length = int(re.search(r"content-length:\s*(\d+)", headers).group(1))
+        while len(body) < header_end + 4 + length:
+            chunk = ctrl.recv(65536)
+            check(chunk, "connection closed mid-body")
+            body += chunk
+        check(agent.alive(), "agent died while writing poll replies to a slow client")
+        payload = body[header_end + 4:header_end + 4 + length]
+        check(sha256(payload) == sha256(env.origin.blobs["big"]),
+              f"download corrupted after backpressure: got {len(payload)} bytes, "
+              f"expected {len(env.origin.blobs['big'])}")
+    finally:
+        ctrl.close()
+
+
 def two_users(env, **kw):
     users = [
         {"name": "alice", "token": new_token(), "enabled": True},
@@ -748,6 +788,17 @@ for _aes in (True, False):
         env.download_ok(good, "small")
 
     TESTS.append((f"unknown token refused aes={onoff(_aes)}", _unknown_test))
+
+
+@test("unknown token refused without a users list aes=off")
+def _(env):
+    cfg, token = legacy_config(env, aes=False)
+    server = env.server(cfg)
+    stranger = env.agent(cfg, name="agent_unknown", token=new_token())
+    env.download_fails(stranger)
+    check(server.alive(), "server died after an unknown token")
+    good = env.agent(cfg, name="agent_good", token=token)
+    env.download_ok(good, "small")
 
 
 @test("disabled user refused")
@@ -894,15 +945,15 @@ for _aes, _tunnel in itertools.product((True, False), (False, True)):
                   _legacy_test))
 
 
-@test("aes off server without users or token")
+@test("aes off server without users or token refuses everyone")
 def _(env):
     cfg, token = legacy_config(env, aes=False, token=False)
-    env.server(cfg)
+    server = env.server(cfg)
     agent_cfg = copy.deepcopy(cfg)
     agent_cfg["agent"]["token"] = token
     agent = env.agent(agent_cfg)
-    env.download_ok(agent, "big")
-    env.upload_ok(agent)
+    env.download_fails(agent)
+    check(server.alive(), "server died after an unauthenticated request")
 
 
 # ---------------------------------------------------------------- validation
