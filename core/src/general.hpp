@@ -559,12 +559,12 @@ inline BoolStr validateConfigFile(const std::string &mode, const std::string &pa
 
     if (mode == "agent") {
         const std::string protocol = movedSetting(configYaml, "agent", "protocol").as<std::string>("");
-        if (protocol != "http" && protocol != "socks5") {
-            result.message = "agent.protocol must be one of [http|socks5]\n";
+        if (protocol != "http" && protocol != "socks5" && protocol != "mixed") {
+            result.message = "agent.protocol must be one of [http|socks5|mixed]\n";
             return result;
         }
         if (protocol == "http" && traffic == "udp") {
-            result.message = "general.traffic: udp needs agent.protocol: socks5 (HTTP proxies carry only TCP)\n";
+            result.message = "general.traffic: udp needs agent.protocol: socks5 or mixed (HTTP proxies carry only TCP)\n";
             return result;
         }
     } else {

@@ -22,7 +22,7 @@ general:
   # traffic: which traffic is relayed (default: both). Must match on the agent and server.
   #   tcp:  TCP only (HTTP, CONNECT and SOCKS5 CONNECT); SOCKS5 UDP ASSOCIATE
   #         is answered with "command not supported"
-  #   udp:  UDP only (SOCKS5 UDP ASSOCIATE); needs agent.protocol: socks5
+  #   udp:  UDP only (SOCKS5 UDP ASSOCIATE); needs agent.protocol: socks5 or mixed
   #   both: TCP and UDP. For a full-device VPN through tun2socks, use both.
   traffic: both
 
@@ -87,7 +87,9 @@ agent:
   # listenPort: the port number which will be used on agent
   listenPort: 8080
   # protocol: the protocol local applications use to connect to the agent
-  #   Choose http or socks5
+  #   Choose http, socks5 or mixed.
+  #   mixed serves both on the same port: the agent tells them apart by the
+  #   first byte of each connection (SOCKS5 starts with 0x05, HTTP with a method name).
   protocol: socks5
   # fakeUrls: hosts used at random for the Host header and TLS SNI of
   #   the requests the agent sends to the server

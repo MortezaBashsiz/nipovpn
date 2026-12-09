@@ -499,7 +499,14 @@ def make_matrix_test(tls, tunnel, reuse, aes, protocol):
         cfg = env.base(tls=tls, tunnel=tunnel, reuse=reuse, aes=aes, protocol=protocol)
         env.server(cfg)
         agent = env.agent(cfg)
-        if protocol == "socks5":
+        if protocol == "mixed":
+            # One agent port must serve SOCKS5 and HTTP proxy clients alike.
+            for p in ("socks5", "http"):
+                env.download_ok(agent, "big", protocol=p)
+                env.download_ok(agent, "small", protocol=p)
+                env.upload_ok(agent, protocol=p)
+                env.parallel_downloads_ok(agent, protocol=p)
+        elif protocol == "socks5":
             env.download_ok(agent, "big")
             env.download_ok(agent, "small")
             env.upload_ok(agent)
@@ -514,7 +521,7 @@ def make_matrix_test(tls, tunnel, reuse, aes, protocol):
 
 
 for _tls, _tunnel, _reuse, _aes, _protocol in itertools.product(
-        (True, False), (False, True), (True, False), (True, False), ("socks5", "http")):
+        (True, False), (False, True), (True, False), (True, False), ("socks5", "http", "mixed")):
     TESTS.append((
         f"matrix tls={onoff(_tls)} tunnel={onoff(_tunnel)} reuse={onoff(_reuse)} "
         f"aes={onoff(_aes)} protocol={_protocol}",
@@ -532,6 +539,42 @@ for _tls, _tunnel, _reuse, _aes in itertools.product(
 
     TESTS.append((f"udp tls={onoff(_tls)} tunnel={onoff(_tunnel)} reuse={onoff(_reuse)} aes={onoff(_aes)}",
                   _udp_test))
+
+
+for _tunnel in (False, True):
+    def _mixed_protocol_udp_test(env, tunnel=_tunnel):
+        cfg = env.base(tunnel=tunnel, protocol="mixed")
+        env.server(cfg)
+        agent = env.agent(cfg)
+        env.udp_echo_ok(agent)
+
+    TESTS.append((f"mixed protocol udp tunnel={onoff(_tunnel)}", _mixed_protocol_udp_test))
+
+
+for _tunnel in (False, True):
+    def _mixed_protocol_interleaved_test(env, tunnel=_tunnel):
+        cfg = env.base(tunnel=tunnel, protocol="mixed")
+        env.server(cfg)
+        agent = env.agent(cfg)
+
+        errors = []
+
+        def worker(p):
+            try:
+                env.download_ok(agent, "mid", protocol=p)
+            except Exception as e:
+                errors.append(str(e))
+
+        # SOCKS5 and HTTP CONNECT connections arriving interleaved on one port.
+        threads = [threading.Thread(target=worker, args=("socks5" if i % 2 else "http",))
+                   for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        check(not errors, f"interleaved mixed protocol downloads failed: {errors[0] if errors else ''}")
+
+    TESTS.append((f"mixed protocol interleaved tunnel={onoff(_tunnel)}", _mixed_protocol_interleaved_test))
 
 
 for _tunnel in (False, True):

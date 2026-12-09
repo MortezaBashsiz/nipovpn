@@ -26,6 +26,9 @@ It is written in C++20 on top of Boost.Asio, OpenSSL and yaml-cpp.
 
 - **HTTP proxy and SOCKS5 proxy** for local applications (`agent.protocol`).
   - HTTP: plain HTTP requests and `CONNECT` tunnels (HTTPS).
+  - Mixed: both protocols on the same port (`agent.protocol: mixed`). The agent
+    tells them apart by the first byte of each connection: SOCKS5 starts with
+    `0x05`, HTTP with a method name. UDP ASSOCIATE works as in SOCKS5 mode.
   - SOCKS5: `CONNECT` and `UDP ASSOCIATE` commands, no authentication, with
     IPv4, IPv6 and domain name targets. UDP makes DNS, QUIC, VoIP and games
     work, so the agent can back a full-device VPN through tun2socks (see
@@ -328,7 +331,7 @@ in `general` keep working, with a warning naming the keys to move.
 | `aesEnable` | bool | `true` | AES-256-GCM payload encryption. **Must match.** |
 | `tunnelEnable` | bool | `false` | `true` = direct tunnel mode, `false` = polling mode. **Must match.** |
 | `tlsEnable` | bool | `false` | TLS between agent and server. **Must match.** |
-| `traffic` | string | `both` | `tcp` (HTTP, `CONNECT`, SOCKS5 `CONNECT`), `udp` (SOCKS5 `UDP ASSOCIATE`, needs `agent.protocol: socks5`) or `both`. **Must match.** The agent answers a refused SOCKS5 `CONNECT` with `0x02` (not allowed) and a refused `UDP ASSOCIATE` with `0x07` (command not supported); the server answers a mismatched agent with `403 Forbidden`. |
+| `traffic` | string | `both` | `tcp` (HTTP, `CONNECT`, SOCKS5 `CONNECT`), `udp` (SOCKS5 `UDP ASSOCIATE`, needs `agent.protocol: socks5` or `mixed`) or `both`. **Must match.** The agent answers a refused SOCKS5 `CONNECT` with `0x02` (not allowed) and a refused `UDP ASSOCIATE` with `0x07` (command not supported); the server answers a mismatched agent with `403 Forbidden`. |
 | `timeout` | seconds | `10` | I/O timeout for stalled connections. `0` disables it. Each side uses its own value. |
 
 ### `log`
@@ -356,7 +359,7 @@ in `general` keep working, with a warning naming the keys to move.
 | `threads` | `2` | Worker threads. |
 | `listenIp` | `127.0.0.1` | IPv4 address for local applications to connect to. |
 | `listenPort` | `8080` | Port for local applications. |
-| `protocol` | — | `http` or `socks5`: the protocol local applications use to connect to the agent. |
+| `protocol` | — | `http`, `socks5` or `mixed`: the protocol local applications use to connect to the agent. `mixed` serves HTTP and SOCKS5 on the same port, detected per connection by the first byte. |
 | `serverIp` | `127.0.0.1` | IPv4 address of the NipoVPN server. |
 | `serverPort` | `8080` | Port of the NipoVPN server. |
 | `httpVersion` | `1.1` | HTTP version in decoy requests. |
