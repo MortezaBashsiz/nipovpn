@@ -704,12 +704,14 @@ void TCPConnection::startTunnelPollServer() {
                                         : baseDelay;
 
                         if (!data.empty()) {
+                            // Keep the payload alive until async_write completes.
+                            auto payload = std::make_shared<std::string>(std::move(data));
                             boost::asio::async_write(
                                     self->socket_,
-                                    boost::asio::buffer(data),
+                                    boost::asio::buffer(*payload),
                                     boost::asio::bind_executor(
                                             self->strand_,
-                                            [self](const boost::system::error_code &werr, std::size_t) {
+                                            [self, payload](const boost::system::error_code &werr, std::size_t) {
                                                 if (werr) {
                                                     self->closeTunnelSession();
                                                     self->socketShutdown();

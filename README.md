@@ -424,7 +424,9 @@ everyone.
   list accepts `general.token` as a single user named `default`. Both log a
   deprecation warning at startup. To migrate, move the agent's token to
   `agent.token` and add it to the server's `server.users` list. Agents of any version
-  keep working, since the token on the wire is the same.
+  keep working, since the token on the wire is the same. One exception: agents built
+  before request signing was added send unsigned requests when `aesEnable: false`;
+  a server without a `server.users` list now rejects those, so upgrade such agents.
 - Each new connection costs one decryption attempt per enabled user until a
   token matches. A reused connection tries its last user first. This is fine
   for dozens of users; with hundreds, prefer `connectionReuse: true`.
