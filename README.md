@@ -26,6 +26,9 @@ It is written in C++20 on top of Boost.Asio, OpenSSL and yaml-cpp.
 
 - **HTTP proxy and SOCKS5 proxy** for local applications (`agent.protocol`).
   - HTTP: plain HTTP requests and `CONNECT` tunnels (HTTPS).
+  - Mixed: both protocols on the same port (`agent.protocol: mixed`). The agent
+    tells them apart by the first byte of each connection: SOCKS5 starts with
+    `0x05`, HTTP with a method name. UDP ASSOCIATE works as in SOCKS5 mode.
   - SOCKS5: `CONNECT` and `UDP ASSOCIATE` commands, no authentication, with
     IPv4, IPv6 and domain name targets. UDP makes DNS, QUIC, VoIP and games
     work, so the agent can back a full-device VPN through tun2socks (see
@@ -328,7 +331,7 @@ in `general` keep working, with a warning naming the keys to move.
 | `aesEnable` | bool | `true` | AES-256-GCM payload encryption. **Must match.** |
 | `tunnelEnable` | bool | `false` | `true` = direct tunnel mode, `false` = polling mode. **Must match.** |
 | `tlsEnable` | bool | `false` | TLS between agent and server. **Must match.** |
-| `traffic` | string | `both` | `tcp` (HTTP, `CONNECT`, SOCKS5 `CONNECT`), `udp` (SOCKS5 `UDP ASSOCIATE`, needs `agent.protocol: socks5`) or `both`. **Must match.** The agent answers a refused SOCKS5 `CONNECT` with `0x02` (not allowed) and a refused `UDP ASSOCIATE` with `0x07` (command not supported); the server answers a mismatched agent with `403 Forbidden`. |
+| `traffic` | string | `both` | `tcp` (HTTP, `CONNECT`, SOCKS5 `CONNECT`), `udp` (SOCKS5 `UDP ASSOCIATE`, needs `agent.protocol: socks5` or `mixed`) or `both`. **Must match.** The agent answers a refused SOCKS5 `CONNECT` with `0x02` (not allowed) and a refused `UDP ASSOCIATE` with `0x07` (command not supported); the server answers a mismatched agent with `403 Forbidden`. |
 | `timeout` | seconds | `10` | I/O timeout for stalled connections. `0` disables it. Each side uses its own value. |
 
 ### `log`
@@ -356,7 +359,7 @@ in `general` keep working, with a warning naming the keys to move.
 | `threads` | `2` | Worker threads. |
 | `listenIp` | `127.0.0.1` | IPv4 address for local applications to connect to. |
 | `listenPort` | `8080` | Port for local applications. |
-| `protocol` | — | `http` or `socks5`: the protocol local applications use to connect to the agent. |
+| `protocol` | — | `http`, `socks5` or `mixed`: the protocol local applications use to connect to the agent. `mixed` serves HTTP and SOCKS5 on the same port, detected per connection by the first byte. |
 | `serverIp` | `127.0.0.1` | IPv4 address of the NipoVPN server. |
 | `serverPort` | `8080` | Port of the NipoVPN server. |
 | `httpVersion` | `1.1` | HTTP version in decoy requests. |
@@ -421,7 +424,9 @@ everyone.
   list accepts `general.token` as a single user named `default`. Both log a
   deprecation warning at startup. To migrate, move the agent's token to
   `agent.token` and add it to the server's `server.users` list. Agents of any version
-  keep working, since the token on the wire is the same.
+  keep working, since the token on the wire is the same. One exception: agents built
+  before request signing was added send unsigned requests when `aesEnable: false`;
+  a server without a `server.users` list now rejects those, so upgrade such agents.
 - Each new connection costs one decryption attempt per enabled user until a
   token matches. A reused connection tries its last user first. This is fine
   for dozens of users; with hundreds, prefer `connectionReuse: true`.
@@ -571,6 +576,7 @@ journalctl -u nipovpn-server.service -f
 | Server logs `Decryption Failed` / `Invalid Envelope` | `token`, `aesEnable` or NipoVPN versions differ between agent and server. With `server.users`: the agent's token is not an enabled user's token. |
 | `agent.token is required` | Set the agent's token in the `agent` block (it used to be `general.token`). |
 | `the server needs a server.users list with at least one user` | Add a `users` list under `server` in the server config. |
+| `general.token must be at least 32 bytes` | A server without `server.users` uses `general.token` as its only credential, with or without `aesEnable`; use a longer token, or better, add a `server.users` list. |
 | `users belongs under the server block` | Configs from before this change had `users`/`usage` at the top level; indent them under `server:`. |
 | `[WARNING] general.token is deprecated` | Move the token to `agent.token` (agent) or a `server.users` entry (server). |
 | `[WARNING] these settings moved out of general: ...` | Move the listed keys from `general` to the block the warning names (`agent` or `server`). |

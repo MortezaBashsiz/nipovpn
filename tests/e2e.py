@@ -499,7 +499,14 @@ def make_matrix_test(tls, tunnel, reuse, aes, protocol):
         cfg = env.base(tls=tls, tunnel=tunnel, reuse=reuse, aes=aes, protocol=protocol)
         env.server(cfg)
         agent = env.agent(cfg)
-        if protocol == "socks5":
+        if protocol == "mixed":
+            # One agent port must serve SOCKS5 and HTTP proxy clients alike.
+            for p in ("socks5", "http"):
+                env.download_ok(agent, "big", protocol=p)
+                env.download_ok(agent, "small", protocol=p)
+                env.upload_ok(agent, protocol=p)
+                env.parallel_downloads_ok(agent, protocol=p)
+        elif protocol == "socks5":
             env.download_ok(agent, "big")
             env.download_ok(agent, "small")
             env.upload_ok(agent)
@@ -514,7 +521,7 @@ def make_matrix_test(tls, tunnel, reuse, aes, protocol):
 
 
 for _tls, _tunnel, _reuse, _aes, _protocol in itertools.product(
-        (True, False), (False, True), (True, False), (True, False), ("socks5", "http")):
+        (True, False), (False, True), (True, False), (True, False), ("socks5", "http", "mixed")):
     TESTS.append((
         f"matrix tls={onoff(_tls)} tunnel={onoff(_tunnel)} reuse={onoff(_reuse)} "
         f"aes={onoff(_aes)} protocol={_protocol}",
@@ -532,6 +539,42 @@ for _tls, _tunnel, _reuse, _aes in itertools.product(
 
     TESTS.append((f"udp tls={onoff(_tls)} tunnel={onoff(_tunnel)} reuse={onoff(_reuse)} aes={onoff(_aes)}",
                   _udp_test))
+
+
+for _tunnel in (False, True):
+    def _mixed_protocol_udp_test(env, tunnel=_tunnel):
+        cfg = env.base(tunnel=tunnel, protocol="mixed")
+        env.server(cfg)
+        agent = env.agent(cfg)
+        env.udp_echo_ok(agent)
+
+    TESTS.append((f"mixed protocol udp tunnel={onoff(_tunnel)}", _mixed_protocol_udp_test))
+
+
+for _tunnel in (False, True):
+    def _mixed_protocol_interleaved_test(env, tunnel=_tunnel):
+        cfg = env.base(tunnel=tunnel, protocol="mixed")
+        env.server(cfg)
+        agent = env.agent(cfg)
+
+        errors = []
+
+        def worker(p):
+            try:
+                env.download_ok(agent, "mid", protocol=p)
+            except Exception as e:
+                errors.append(str(e))
+
+        # SOCKS5 and HTTP CONNECT connections arriving interleaved on one port.
+        threads = [threading.Thread(target=worker, args=("socks5" if i % 2 else "http",))
+                   for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        check(not errors, f"interleaved mixed protocol downloads failed: {errors[0] if errors else ''}")
+
+    TESTS.append((f"mixed protocol interleaved tunnel={onoff(_tunnel)}", _mixed_protocol_interleaved_test))
 
 
 for _tunnel in (False, True):
@@ -648,6 +691,49 @@ def _(env):
         env.upload_ok(agent)
 
 
+@test("poll reply survives a slow local client tunnel=off")
+def _(env):
+    # A local client that stops reading backpressures the agent's socket, so
+    # async_write of a poll reply cannot finish inline; the reply buffer must
+    # stay alive until the write completes (regression: use-after-free).
+    cfg = env.base(tunnel=False)
+    env.server(cfg)
+    agent = env.agent(cfg)
+    ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    ctrl.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    ctrl.settimeout(30)
+    ctrl.connect(("127.0.0.1", agent.port))
+    try:
+        ctrl.sendall(b"\x05\x01\x00")
+        check(env._recv_exact(ctrl, 2) == b"\x05\x00", "SOCKS5 greeting refused")
+        ctrl.sendall(b"\x05\x01\x00\x01" + socket.inet_aton("127.0.0.1")
+                     + struct.pack("!H", env.origin.port))
+        head = env._recv_exact(ctrl, 4)
+        check(head[1] == 0, f"CONNECT refused with SOCKS5 reply {head[1]}")
+        env._recv_exact(ctrl, {1: 4, 4: 16}[head[3]] + 2)
+        ctrl.sendall(b"GET /big HTTP/1.1\r\nHost: origin\r\nConnection: close\r\n\r\n")
+        time.sleep(3)  # not reading: the agent's send buffer fills up
+        body = b""
+        while b"\r\n\r\n" not in body:
+            chunk = ctrl.recv(65536)
+            check(chunk, "connection closed before the response headers arrived")
+            body += chunk
+        header_end = body.find(b"\r\n\r\n")
+        headers = body[:header_end].decode(errors="replace").lower()
+        length = int(re.search(r"content-length:\s*(\d+)", headers).group(1))
+        while len(body) < header_end + 4 + length:
+            chunk = ctrl.recv(65536)
+            check(chunk, "connection closed mid-body")
+            body += chunk
+        check(agent.alive(), "agent died while writing poll replies to a slow client")
+        payload = body[header_end + 4:header_end + 4 + length]
+        check(sha256(payload) == sha256(env.origin.blobs["big"]),
+              f"download corrupted after backpressure: got {len(payload)} bytes, "
+              f"expected {len(env.origin.blobs['big'])}")
+    finally:
+        ctrl.close()
+
+
 def two_users(env, **kw):
     users = [
         {"name": "alice", "token": new_token(), "enabled": True},
@@ -705,6 +791,17 @@ for _aes in (True, False):
         env.download_ok(good, "small")
 
     TESTS.append((f"unknown token refused aes={onoff(_aes)}", _unknown_test))
+
+
+@test("unknown token refused without a users list aes=off")
+def _(env):
+    cfg, token = legacy_config(env, aes=False)
+    server = env.server(cfg)
+    stranger = env.agent(cfg, name="agent_unknown", token=new_token())
+    env.download_fails(stranger)
+    check(server.alive(), "server died after an unknown token")
+    good = env.agent(cfg, name="agent_good", token=token)
+    env.download_ok(good, "small")
 
 
 @test("disabled user refused")
@@ -851,17 +948,6 @@ for _aes, _tunnel in itertools.product((True, False), (False, True)):
                   _legacy_test))
 
 
-@test("aes off server without users or token")
-def _(env):
-    cfg, token = legacy_config(env, aes=False, token=False)
-    env.server(cfg)
-    agent_cfg = copy.deepcopy(cfg)
-    agent_cfg["agent"]["token"] = token
-    agent = env.agent(agent_cfg)
-    env.download_ok(agent, "big")
-    env.upload_ok(agent)
-
-
 # ---------------------------------------------------------------- validation
 
 
@@ -907,6 +993,13 @@ VALIDATION_CASES = [
     ("server", mutate(("server", "users"), [{"name": "a", "token": "x" * 40, "limit": "2048"}]),
      "limit must be a size with a unit"),
     ("server", mutate(("server", "usage"), {"resetDay": 40}), "resetDay must be between 1 and 28"),
+    *[("server", lambda cfg, aes=aes, token=token: (mutate(("server", "users"), DELETE)(cfg),
+                                                     mutate(("general", "aesEnable"), aes)(cfg),
+                                                     token is not None and mutate(("general", "token"), token)(cfg)),
+       expected)
+      for aes in (True, False)
+      for token, expected in ((None, "the server needs a server.users list with at least one user"),
+                              ("short", "general.token must be at least 32 bytes"))],
 ]
 
 

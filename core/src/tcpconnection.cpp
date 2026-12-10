@@ -231,7 +231,15 @@ void TCPConnection::handleReadAgent(const boost::system::error_code &error, size
 
         boost::system::error_code errorIn;
 
-        if (config_->agent().protocol == "socks5") {
+        // In mixed mode the first byte tells the protocols apart: SOCKS5
+        // always starts with 0x05, an HTTP request with an ASCII method name.
+        const std::string &protocol = config_->agent().protocol;
+        bool socks5 = protocol == "socks5";
+        if (protocol == "mixed" && readBuffer_.size() > 0) {
+            socks5 = *boost::asio::buffers_begin(readBuffer_.data()) == 0x05;
+        }
+        if (socks5) {
+            socks5Conn_ = true;
             if (!handleSocks5Handshake()) {
                 socketShutdown();
                 return;
@@ -301,7 +309,7 @@ void TCPConnection::handleReadAgent(const boost::system::error_code &error, size
         end_ = agentHandler_->end_;
         connect_ = agentHandler_->connect_;
 
-        if (config_->agent().protocol == "socks5" && connect_) {
+        if (socks5Conn_ && connect_) {
             writeBuffer_.consume(writeBuffer_.size());
 
             const unsigned char ok[10] = {
@@ -696,12 +704,14 @@ void TCPConnection::startTunnelPollServer() {
                                         : baseDelay;
 
                         if (!data.empty()) {
+                            // Keep the payload alive until async_write completes.
+                            auto payload = std::make_shared<std::string>(std::move(data));
                             boost::asio::async_write(
                                     self->socket_,
-                                    boost::asio::buffer(data),
+                                    boost::asio::buffer(*payload),
                                     boost::asio::bind_executor(
                                             self->strand_,
-                                            [self](const boost::system::error_code &werr, std::size_t) {
+                                            [self, payload](const boost::system::error_code &werr, std::size_t) {
                                                 if (werr) {
                                                     self->closeTunnelSession();
                                                     self->socketShutdown();

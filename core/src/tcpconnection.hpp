@@ -177,6 +177,9 @@ private:
     static std::unordered_map<std::string, std::vector<std::weak_ptr<TCPConnection>>> byUser_;
 
     bool udpAssociate_ = false;
+    // Set when this local connection speaks SOCKS5 (always in socks5 mode,
+    // decided by the first byte in mixed mode). Selects the SOCKS5 reply.
+    bool socks5Conn_ = false;
     UdpAssociation::pointer udp_;
     UdpSession::pointer udpSession_;
     std::string udpPending_;
