@@ -699,7 +699,10 @@ def _(env):
     cfg = env.base(tunnel=False)
     env.server(cfg)
     agent = env.agent(cfg)
-    ctrl = socket.create_connection(("127.0.0.1", agent.port), timeout=30)
+    ctrl = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    ctrl.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    ctrl.settimeout(30)
+    ctrl.connect(("127.0.0.1", agent.port))
     try:
         ctrl.sendall(b"\x05\x01\x00")
         check(env._recv_exact(ctrl, 2) == b"\x05\x00", "SOCKS5 greeting refused")
@@ -945,17 +948,6 @@ for _aes, _tunnel in itertools.product((True, False), (False, True)):
                   _legacy_test))
 
 
-@test("aes off server without users or token refuses everyone")
-def _(env):
-    cfg, token = legacy_config(env, aes=False, token=False)
-    server = env.server(cfg)
-    agent_cfg = copy.deepcopy(cfg)
-    agent_cfg["agent"]["token"] = token
-    agent = env.agent(agent_cfg)
-    env.download_fails(agent)
-    check(server.alive(), "server died after an unauthenticated request")
-
-
 # ---------------------------------------------------------------- validation
 
 
@@ -1001,6 +993,13 @@ VALIDATION_CASES = [
     ("server", mutate(("server", "users"), [{"name": "a", "token": "x" * 40, "limit": "2048"}]),
      "limit must be a size with a unit"),
     ("server", mutate(("server", "usage"), {"resetDay": 40}), "resetDay must be between 1 and 28"),
+    *[("server", lambda cfg, aes=aes, token=token: (mutate(("server", "users"), DELETE)(cfg),
+                                                     mutate(("general", "aesEnable"), aes)(cfg),
+                                                     token is not None and mutate(("general", "token"), token)(cfg)),
+       expected)
+      for aes in (True, False)
+      for token, expected in ((None, "the server needs a server.users list with at least one user"),
+                              ("short", "general.token must be at least 32 bytes"))],
 ]
 
 
